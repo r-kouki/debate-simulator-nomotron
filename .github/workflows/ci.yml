@@ -1,0 +1,17 @@
+name: CI
+on:
+  push:
+    branches-ignore: ["backup/**"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  servers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      # Only what the two APIs need: the models, CrewAI and the graphics card packages stay out.
+      - run: pip install $(grep -E '^(fastapi|httpx|pydantic|uvicorn)==' requirements.txt) pytest
+      - run: python -m pytest tests -q
