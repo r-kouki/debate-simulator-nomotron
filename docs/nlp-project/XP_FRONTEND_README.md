@@ -116,6 +116,9 @@ frontend-xp/
 
 ### Backend (`scripts/run_xp_server.py`)
 
+The script starts the server. Its code is in `src/serving/xp/`: `app.py` (startup), `debates.py`, `lessons.py`,
+`system.py` (health, settings, adapters), `models.py`, `store.py` (memory and `runs/`) and `crews.py` (CrewAI).
+
 Key components:
 
 | Component | Description |
