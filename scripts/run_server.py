@@ -15,6 +15,7 @@ Options:
 
 import sys
 import argparse
+import os
 from pathlib import Path
 
 # Add project root to path
@@ -33,7 +34,7 @@ def main():
     parser.add_argument(
         "--no-model",
         action="store_true",
-        help="Skip model loading (for testing API structure)"
+        help="Skip model loading and answer with marked sample replies (for testing API structure)"
     )
     parser.add_argument(
         "--reload",
@@ -80,10 +81,11 @@ def main():
 
         except Exception as e:
             print(f"✗ Failed to load model: {e}")
-            print("  Server will run with fallback responses")
+            print("  Debates will answer 503 until the model loads. For sample replies, use --no-model.")
     else:
         print("\n--- Skipping Model Loading ---")
-        print("  API will return fallback responses")
+        print("  API will return replies marked as samples")
+        os.environ["DEBATE_SAMPLE_REPLIES"] = "1"
 
     # Start server
     print(f"\n--- Starting Server ---")

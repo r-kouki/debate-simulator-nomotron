@@ -130,7 +130,7 @@ User reports:
    - Check browser console for CORS errors
 
 3. **Model Not Loaded**
-   - If server started with `--no-model`, responses will be fallback text
+   - If server started with `--no-model`, replies are marked as samples. If the model fails to load, debates answer 503
    - Check if `debate_service._model` is set
 
 4. **Frontend State Not Updating**

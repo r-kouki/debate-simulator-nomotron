@@ -5,9 +5,9 @@ Provides REST API endpoints for the React frontend.
 Includes streaming support for real-time chat-like debate experience.
 """
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 import asyncio
 import json
 
@@ -25,7 +25,7 @@ from src.serving.models import (
 )
 from src.serving.topics import search_topics, get_topic
 from src.serving.profile import load_profile, update_profile, add_match_result
-from src.serving.debate_service import debate_service
+from src.serving.debate_service import ModelUnavailable, debate_service
 
 # Create FastAPI app
 app = FastAPI(
@@ -49,6 +49,11 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(ModelUnavailable)
+async def model_unavailable(request: Request, error: ModelUnavailable):
+    return JSONResponse(status_code=503, content={"detail": str(error)})
+
+
 # ============================================================
 # Health Check
 # ============================================================
@@ -59,7 +64,7 @@ async def health_check():
     model_loaded = debate_service._model is not None
     return HealthResponse(
         ok=True,
-        version="1.0.0" + (" (model loaded)" if model_loaded else " (no model)"),
+        version="1.0.0" + (" (model loaded)" if model_loaded else " (sample replies)" if debate_service.sample_replies else " (no model)"),
     )
 
 

@@ -5,16 +5,15 @@ Manages active debate sessions and generates AI responses.
 Supports AI vs AI mode, web research, and structured debate phases.
 """
 
+from __future__ import annotations
+
+import os
 import re
 import uuid
-import random
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from enum import Enum
-
-import torch
-from transformers import GenerationConfig
 
 from src.serving.models import (
     StartDebateRequest,
@@ -27,7 +26,16 @@ from src.serving.models import (
     ScoreBreakdown,
 )
 from src.serving.topics import get_topic, get_topic_by_title
-from src.utils.web_search import quick_research, ResearchData
+
+if TYPE_CHECKING:
+    from src.utils.web_search import ResearchData
+
+
+SAMPLE_REPLY = "Sample reply: the server was started without a model (--no-model)."
+
+
+class ModelUnavailable(RuntimeError):
+    """There is no real AI reply to give. The API answers 503 instead of making one up."""
 
 
 class DebatePhase(Enum):
@@ -92,11 +100,17 @@ class DebateService:
         self._model = model
         self._tokenizer = tokenizer
         self._sessions: dict[str, DebateSession] = {}
+        # Set by run_server.py --no-model: replies are samples, and say so
+        self.sample_replies = os.environ.get("DEBATE_SAMPLE_REPLIES") == "1"
 
     def set_model(self, model, tokenizer):
         """Set the model and tokenizer after initialization."""
         self._model = model
         self._tokenizer = tokenizer
+
+    def _check_model(self):
+        if not self.sample_replies and (self._model is None or self._tokenizer is None):
+            raise ModelUnavailable("The AI model is not loaded. See the server's log.")
 
     def _get_difficulty_params(self, difficulty: str) -> dict:
         """Get generation parameters based on difficulty."""
@@ -244,9 +258,13 @@ Respond with your counterargument:"""
         difficulty: str,
     ) -> str:
         """Generate AI response using the model."""
-        if self._model is None or self._tokenizer is None:
-            # Fallback for when model isn't loaded
-            return "I acknowledge your point. However, we must consider the broader implications and evidence that suggests a different perspective."
+        self._check_model()
+        if self.sample_replies:
+            return SAMPLE_REPLY
+
+        # Imported here so that the API also starts on a machine without them
+        import torch
+        from transformers import GenerationConfig
 
         params = self._get_difficulty_params(difficulty)
 
@@ -290,7 +308,9 @@ Respond with your counterargument:"""
 
         print(f"\n=== EXTRACTED RESPONSE ===\n{response}\n=== END ===\n")
 
-        return response if response and len(response) > 10 else "I see your point, but let me offer an alternative perspective based on the evidence available."
+        if len(response) <= 10:
+            raise ModelUnavailable("The AI model gave no usable reply. Please send your argument again.")
+        return response
 
     def _score_argument(self, message: str, session: DebateSession) -> UpdatedScores:
         """
@@ -326,13 +346,6 @@ Respond with your counterargument:"""
         overlap = len(topic_words & message_words)
         relevance = min(60 + overlap * 15, 100)
 
-        # Add some randomness for variety
-        import random
-        argument_strength = max(50, min(100, argument_strength + random.randint(-5, 5)))
-        evidence_use = max(50, min(100, evidence_use + random.randint(-5, 5)))
-        civility = max(50, min(100, civility + random.randint(-3, 3)))
-        relevance = max(50, min(100, relevance + random.randint(-5, 5)))
-
         return UpdatedScores(
             argumentStrength=argument_strength,
             evidenceUse=evidence_use,
@@ -350,11 +363,14 @@ Respond with your counterargument:"""
         Returns:
             StartDebateResponse with session ID
         """
+        self._check_model()
         session_id = f"debate-{uuid.uuid4().hex[:8]}"
         
         # Perform web research for the topic
         research_data = None
         try:
+            from src.utils.web_search import quick_research
+
             print(f"[DebateService] Researching topic: {request.topicTitle}")
             research_data = quick_research(request.topicTitle)
             print(f"[DebateService] Found {len(research_data.pro_arguments)} pro, {len(research_data.con_arguments)} con arguments")
@@ -462,12 +478,20 @@ Respond with your counterargument:"""
         if not session:
             raise ValueError(f"Debate session not found: {request.debateId}")
 
-        # Record human message
+        # Record human message (taken back below if the AI gives no reply, so that it can be sent again)
         human_msg = DebateMessage(
             role="human",
             content=request.message,
         )
         session.messages.append(human_msg)
+
+        # Generate AI response
+        prompt = self._build_prompt(session, request.message)
+        try:
+            ai_response = self._generate_response(prompt, session.difficulty)
+        except Exception:
+            session.messages.remove(human_msg)
+            raise
 
         # Score the human argument
         scores = self._score_argument(request.message, session)
@@ -490,10 +514,6 @@ Respond with your counterargument:"""
             events.append(f"combo+{session.combo_streak}")
         else:
             session.combo_streak = 0
-
-        # Generate AI response
-        prompt = self._build_prompt(session, request.message)
-        ai_response = self._generate_response(prompt, session.difficulty)
 
         # Record AI message
         ai_msg = DebateMessage(
@@ -526,7 +546,7 @@ Respond with your counterargument:"""
 
         # Calculate average scores
         def avg(lst):
-            return sum(lst) / len(lst) if lst else 70
+            return sum(lst) / len(lst) if lst else 0
 
         breakdown = ScoreBreakdown(
             argumentStrength=int(avg(session.total_scores["argument_strength"])),
